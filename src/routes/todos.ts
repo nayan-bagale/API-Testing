@@ -1,25 +1,34 @@
-import { createRoute } from '@hono/zod-openapi'
-import { z } from '@hono/zod-openapi'
-import type { App } from '../app-env'
-import { roleGuard } from '../middleware/auth'
+import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi'
 import {
   CreateTodoSchema,
-  ForbiddenStatusSchema,
   NotFoundSchema,
+  TodoIdParamSchema,
   TodoListSchema,
   TodoSchema,
-  UnauthorizedSchema,
   ValidationErrorResponseSchema,
 } from '../schemas'
 
 export type Todo = z.infer<typeof TodoSchema>
 
-const todos: Todo[] = []
-let nextId = 1
+// One sample todo so beginners can start with a GET request
+const todos: Todo[] = [{ id: 1, title: 'Learn API testing', completed: false }]
+let nextId = 2
 
 function findTodo(id: number): Todo | undefined {
   return todos.find((todo) => todo.id === id)
 }
+
+const idParams = z.object({ id: TodoIdParamSchema })
+
+const notFoundResponse = {
+  content: {
+    'application/json': {
+      schema: NotFoundSchema,
+      example: { error: 'Not Found', message: 'Todo not found' },
+    },
+  },
+  description: 'Todo not found',
+} as const
 
 // GET /todos — list all in-memory todos
 const listTodosRoute = createRoute({
@@ -27,7 +36,11 @@ const listTodosRoute = createRoute({
   path: '/todos',
   tags: ['Todos'],
   summary: 'List todos',
-  description: 'Returns every todo stored in memory (resets when the Worker restarts).',
+  description: `Returns every todo stored in memory (resets when the Worker restarts).
+
+**How to test**
+1. Click **Execute**. Expect **200** and a list with the sample todo.
+2. Create a todo with POST, then call this again. Your todo is in the list.`,
   responses: {
     200: {
       content: {
@@ -47,13 +60,30 @@ const createTodoRoute = createRoute({
   path: '/todos',
   tags: ['Todos'],
   summary: 'Create todo',
-  description: 'Adds a new todo with a generated id.',
+  description: `Adds a new todo with a generated id.
+
+**How to test**
+1. Pick **✅ New todo** from the Examples dropdown and click **Execute**.
+2. Expect **201 Created**. Copy the \`id\` from the response.
+3. Try each **❌** example. Each one gives **400** with a \`details\` list.`,
   request: {
     body: {
       content: {
         'application/json': {
           schema: CreateTodoSchema,
-          example: { title: 'Practice POST requests', completed: false },
+          examples: {
+            valid: {
+              summary: '✅ New todo',
+              value: { title: 'Practice POST requests', completed: false },
+            },
+            titleOnly: { summary: '✅ Only a title', value: { title: 'Read the docs' } },
+            emptyTitle: { summary: '❌ Empty title → 400', value: { title: '' } },
+            missingTitle: { summary: '❌ Missing title → 400', value: { completed: true } },
+            badCompleted: {
+              summary: '❌ completed as text → 400',
+              value: { title: 'Test types', completed: 'yes' },
+            },
+          },
         },
       },
       required: true,
@@ -90,15 +120,13 @@ const getTodoRoute = createRoute({
   path: '/todos/{id}',
   tags: ['Todos'],
   summary: 'Get todo by id',
-  description: 'Returns a single todo or 404 if the id does not exist.',
-  request: {
-    params: z.object({
-      id: z.coerce.number().int().positive().openapi({
-        param: { name: 'id', in: 'path' },
-        example: 1,
-      }),
-    }),
-  },
+  description: `Returns a single todo or 404 if the id does not exist.
+
+**How to test**
+1. Type \`1\` in \`id\` and Execute. Expect **200**.
+2. Type \`999\`. Expect **404 Not Found**.
+3. Type \`abc\`. Expect **400** (id must be a positive number).`,
+  request: { params: idParams },
   responses: {
     200: {
       content: {
@@ -113,15 +141,7 @@ const getTodoRoute = createRoute({
       content: { 'application/json': { schema: ValidationErrorResponseSchema } },
       description: 'Invalid id',
     },
-    404: {
-      content: {
-        'application/json': {
-          schema: NotFoundSchema,
-          example: { error: 'Not Found', message: 'Todo not found' },
-        },
-      },
-      description: 'Todo not found',
-    },
+    404: notFoundResponse,
   },
 })
 
@@ -131,19 +151,26 @@ const updateTodoRoute = createRoute({
   path: '/todos/{id}',
   tags: ['Todos'],
   summary: 'Update todo',
-  description: 'Updates title and completed flag for an existing todo.',
+  description: `Updates title and completed flag for an existing todo. \`title\` is required.
+
+**How to test**
+1. \`id\` = \`1\`, pick **✅ Mark as done**, Execute. Expect **200** and \`completed: true\`.
+2. Pick **❌ Empty title**. Expect **400**.
+3. Use \`id\` = \`999\`. Expect **404**.`,
   request: {
-    params: z.object({
-      id: z.coerce.number().int().positive().openapi({
-        param: { name: 'id', in: 'path' },
-        example: 1,
-      }),
-    }),
+    params: idParams,
     body: {
       content: {
         'application/json': {
           schema: CreateTodoSchema,
-          example: { title: 'Updated title', completed: true },
+          examples: {
+            done: {
+              summary: '✅ Mark as done',
+              value: { title: 'Learn API testing', completed: true },
+            },
+            rename: { summary: '✅ Change title', value: { title: 'Learn API testing well' } },
+            emptyTitle: { summary: '❌ Empty title → 400', value: { title: '' } },
+          },
         },
       },
       required: true,
@@ -163,72 +190,36 @@ const updateTodoRoute = createRoute({
       content: { 'application/json': { schema: ValidationErrorResponseSchema } },
       description: 'Validation error',
     },
-    404: {
-      content: {
-        'application/json': {
-          schema: NotFoundSchema,
-          example: { error: 'Not Found', message: 'Todo not found' },
-        },
-      },
-      description: 'Todo not found',
-    },
+    404: notFoundResponse,
   },
 })
 
-// DELETE /todos/:id — remove a todo (admin token required)
+// DELETE /todos/:id — remove a todo
 const deleteTodoRoute = createRoute({
   method: 'delete',
   path: '/todos/{id}',
   tags: ['Todos'],
   summary: 'Delete todo',
-  description: 'Deletes a todo. Requires admin Bearer token.',
-  security: [{ bearerAuth: [] }],
-  request: {
-    params: z.object({
-      id: z.coerce.number().int().positive().openapi({
-        param: { name: 'id', in: 'path' },
-        example: 1,
-      }),
-    }),
-  },
+  description: `Deletes a todo by id.
+
+**How to test**
+1. Create a todo first and copy its \`id\`.
+2. Use that \`id\` here and Execute. Expect **204 No Content** (empty body).
+3. Execute again with the same \`id\`. Expect **404**, because it is already gone.`,
+  request: { params: idParams },
   responses: {
     204: {
       description: 'Todo deleted',
     },
-    401: {
-      content: {
-        'application/json': {
-          schema: UnauthorizedSchema,
-          example: { error: 'Unauthorized', message: 'Missing or invalid authorization' },
-        },
-      },
-      description: 'Missing or invalid token',
+    400: {
+      content: { 'application/json': { schema: ValidationErrorResponseSchema } },
+      description: 'Invalid id',
     },
-    403: {
-      content: {
-        'application/json': {
-          schema: ForbiddenStatusSchema,
-          example: {
-            error: 'Forbidden',
-            message: 'You do not have permission to access this resource',
-          },
-        },
-      },
-      description: 'Guest token not allowed to delete',
-    },
-    404: {
-      content: {
-        'application/json': {
-          schema: NotFoundSchema,
-          example: { error: 'Not Found', message: 'Todo not found' },
-        },
-      },
-      description: 'Todo not found',
-    },
+    404: notFoundResponse,
   },
 })
 
-export function registerTodoRoutes(app: App) {
+export function registerTodoRoutes(app: OpenAPIHono) {
   app.openapi(listTodosRoute, (c) => c.json(todos, 200))
 
   app.openapi(createTodoRoute, (c) => {
@@ -246,7 +237,7 @@ export function registerTodoRoutes(app: App) {
     const { id } = c.req.valid('param')
     const todo = findTodo(id)
     if (!todo) {
-      return c.json({ error: 'Not Found', message: 'Todo not found' }, 404)
+      return c.json({ error: 'Not Found' as const, message: 'Todo not found' }, 404)
     }
     return c.json(todo, 200)
   })
@@ -255,7 +246,7 @@ export function registerTodoRoutes(app: App) {
     const { id } = c.req.valid('param')
     const todo = findTodo(id)
     if (!todo) {
-      return c.json({ error: 'Not Found', message: 'Todo not found' }, 404)
+      return c.json({ error: 'Not Found' as const, message: 'Todo not found' }, 404)
     }
     const input = c.req.valid('json')
     todo.title = input.title
@@ -264,14 +255,10 @@ export function registerTodoRoutes(app: App) {
   })
 
   app.openapi(deleteTodoRoute, (c) => {
-    const blocked = roleGuard(c, 'admin')
-    if (blocked) {
-      return blocked
-    }
     const { id } = c.req.valid('param')
     const index = todos.findIndex((todo) => todo.id === id)
     if (index === -1) {
-      return c.json({ error: 'Not Found', message: 'Todo not found' }, 404)
+      return c.json({ error: 'Not Found' as const, message: 'Todo not found' }, 404)
     }
     todos.splice(index, 1)
     return c.body(null, 204)

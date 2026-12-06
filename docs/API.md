@@ -7,246 +7,163 @@ Interactive docs: `GET /docs`
 
 ---
 
-## Methods
+## Banking
 
-Echo endpoints return what the server received: method, full URL, query object, headers object, and parsed JSON body (when applicable).
+All amounts are **integers in paise** (100 paise = ₹1). Account ids look like `ACC-1001`.
 
-### GET /get
+Sample accounts on start:
 
-**Description:** Practice GET with query parameters and headers.
+| Id | Holder | Type | Balance |
+|----|--------|------|---------|
+| `ACC-1001` | Asha Verma | savings | ₹25,000 |
+| `ACC-1002` | Rahul Mehta | current | ₹5,000 |
 
-**Request**
+### Account object
 
-```bash
-curl -s "http://localhost:8787/get?search=api"
+```json
+{
+  "id": "ACC-1001",
+  "holderName": "Asha Verma",
+  "type": "savings",
+  "balance": 2500000,
+  "balanceFormatted": "₹25,000.00",
+  "status": "active",
+  "createdAt": "2026-01-01T09:00:00.000Z"
+}
+```
+
+### POST /accounts
+
+**Body:** `holderName` (2 to 50 chars), `type` (`savings` or `current`), `initialDeposit` (optional, paise).
+
+```json
+{ "holderName": "Priya Sharma", "type": "savings", "initialDeposit": 100000 }
+```
+
+**Status codes:** 201, 400
+
+### GET /accounts
+
+**Query:** `status` (optional): `active`, `frozen` or `closed`.
+
+**Status codes:** 200, 400 (unknown status)
+
+### GET /accounts/{id}
+
+**Status codes:** 200, 400 (bad id format), 404
+
+### PATCH /accounts/{id}
+
+**Body:** at least one of `holderName`, `status` (`active` or `frozen`).
+
+```json
+{ "status": "frozen" }
+```
+
+**Status codes:** 200, 400, 404, 409 (account is closed)
+
+### DELETE /accounts/{id}
+
+Closes the account. Balance must be ₹0. The account stays in the list with `status: closed`.
+
+**Response (409)**
+
+```json
+{
+  "error": "Balance not zero",
+  "message": "Account ACC-1001 still has ₹25,000.00. Withdraw or transfer it before closing."
+}
+```
+
+**Status codes:** 204, 400, 404, 409 (balance not zero, or already closed)
+
+### POST /accounts/{id}/deposit
+
+```json
+{ "amount": 50000 }
 ```
 
 **Response (200)**
 
 ```json
 {
-  "method": "GET",
-  "url": "http://localhost:8787/get?search=api",
-  "query": { "search": "api" },
-  "headers": { "host": "localhost:8787", "user-agent": "curl/8.0" },
-  "body": null
+  "account": { "id": "ACC-1001", "balance": 2550000, "balanceFormatted": "₹25,500.00", "...": "..." },
+  "transaction": {
+    "id": "TXN-3",
+    "accountId": "ACC-1001",
+    "type": "deposit",
+    "amount": 50000,
+    "balanceAfter": 2550000,
+    "relatedAccountId": null,
+    "transferId": null,
+    "createdAt": "2026-12-07T10:05:00.000Z"
+  }
 }
 ```
 
-**Status codes:** 200, 405 (wrong HTTP method; includes `Allow` header)
+**Status codes:** 200, 400 (bad amount), 404, 409 (frozen or closed)
 
-### POST /post
+### POST /accounts/{id}/withdraw
 
-**Request**
+Same body and response as deposit.
 
-```bash
-curl -s -X POST http://localhost:8787/post \
-  -H "Content-Type: application/json" \
-  -d '{"sample":"hello"}'
-```
-
-**Response (200):** Same echo shape with `method`: `"POST"` and `body` set to your JSON.
-
-**Status codes:** 200, 400 (invalid JSON when Content-Type is JSON), 405
-
-### PUT /put
-
-Same as POST; use `-X PUT`.
-
-**Status codes:** 200, 405
-
-### PATCH /patch
-
-Same as POST; use `-X PATCH`.
-
-**Status codes:** 200, 405
-
-### DELETE /delete
-
-**Request**
-
-```bash
-curl -s -X DELETE http://localhost:8787/delete
-```
-
-**Status codes:** 200, 405
-
----
-
-## Status Codes
-
-### GET /status/{code}
-
-**Description:** Returns a response with the HTTP status you request. Useful for testing client handling of success, redirect, empty body, and errors.
-
-**Allowed `code` values:** `200`, `201`, `204`, `301`, `400`, `401`, `403`, `404`, `500`, `503`
-
-**Examples**
-
-```bash
-curl -s http://localhost:8787/status/200
-# {"status":200,"message":"OK"}
-
-curl -i http://localhost:8787/status/301
-# Location: /docs
-
-curl -i http://localhost:8787/status/204
-# empty body
-
-curl -s http://localhost:8787/status/403
-# {"error":"Forbidden","message":"You do not have permission to access this resource"}
-```
-
-**Status codes:** 200, 201, 204, 301, 400 (invalid code), 401, 403, 404, 500, 503
-
----
-
-## Utility
-
-### GET /health
-
-**Description:** Simple liveness probe.
-
-**Response (200)**
+**Response (422)**
 
 ```json
-{ "status": "ok" }
+{ "error": "Insufficient funds", "message": "Balance is ₹5,000.00, cannot take out ₹6,000.00." }
 ```
 
-### GET /delay/{seconds}
+**Status codes:** 200, 400, 404, 409, 422 (more than balance, or savings below ₹500)
 
-**Description:** Waits `seconds` (integer 0–5), then responds.
+### GET /accounts/{id}/transactions
 
-**Request**
+Newest first. **Query:** `type` (optional), `limit` (1 to 100, default 20).
 
-```bash
-curl -s http://localhost:8787/delay/2
-```
+**Status codes:** 200, 400, 404
 
-**Response (200)**
+### POST /transfers
 
 ```json
-{ "delayed": 2, "message": "Response after delay" }
+{ "fromAccountId": "ACC-1001", "toAccountId": "ACC-1002", "amount": 100000 }
 ```
 
-**Status codes:** 200, 400 (seconds outside 0–5)
-
----
-
-## Auth
-
-### POST /login
-
-**Description:** Demo login with fixed users. Returns a Bearer token string for use on protected routes.
-
-| Username | Password | Result |
-|----------|----------|--------|
-| admin | 1234 | 200 + `admin-token` |
-| guest | guest | 200 + `guest-token` |
-| blocked | 1234 | 403 blocked message |
-| (other) | (other) | 401 invalid credentials |
-| empty / missing | — | 400 username and password required |
-
-**Request (200 admin)**
-
-```bash
-curl -s -X POST http://localhost:8787/login \
-  -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"1234"}'
-```
-
-**Response (200)**
-
-```json
-{ "token": "admin-token", "role": "admin" }
-```
-
-**Response (400)**
-
-```json
-{ "error": "Username and password are required" }
-```
-
-**Response (401)**
-
-```json
-{ "error": "Invalid credentials" }
-```
-
-**Response (403)**
+**Response (201)**
 
 ```json
 {
-  "error": "Forbidden",
-  "message": "Your account has been blocked. Contact support."
+  "transferId": "TRF-1",
+  "fromAccountId": "ACC-1001",
+  "toAccountId": "ACC-1002",
+  "amount": 100000,
+  "amountFormatted": "₹1,000.00",
+  "fromBalanceAfter": 2400000,
+  "toBalanceAfter": 600000,
+  "createdAt": "2026-12-07T10:10:00.000Z"
 }
 ```
 
-**Status codes:** 200, 400, 401, 403
+Both accounts get a transaction (`transfer_out` and `transfer_in`) with the same `transferId`.
 
----
+**Status codes:** 201, 400 (bad body or same account), 404, 409, 422
 
-## Admin
+### Rules summary
 
-Protected routes expect:
-
-```http
-Authorization: Bearer <token>
-```
-
-Valid tokens: `admin-token`, `guest-token` (from `/login`).
-
-### GET /admin
-
-**Description:** Admin-only success message. Uses `requireRole('admin')` middleware.
-
-**401 — no header**
-
-```bash
-curl -s -i http://localhost:8787/admin
-```
-
-**403 — guest token**
-
-```bash
-curl -s -i -H "Authorization: Bearer guest-token" http://localhost:8787/admin
-```
-
-**200 — admin token**
-
-```bash
-curl -s -H "Authorization: Bearer admin-token" http://localhost:8787/admin
-```
-
-```json
-{ "message": "Welcome, admin" }
-```
-
-**Status codes:** 200, 401, 403
-
-### GET /forbidden
-
-**Description:** Always returns 403 for practicing forbidden responses.
-
-**Response (403)**
-
-```json
-{
-  "error": "Forbidden",
-  "message": "This endpoint is always forbidden for practice"
-}
-```
-
-### 401 vs 403
-
-- **401 Unauthorized:** The client did not authenticate correctly (missing `Authorization`, malformed header, or unknown token).
-- **403 Forbidden:** The client authenticated (valid token) but is not allowed to perform the action (for example, `guest-token` on `/admin`, or any user on `/forbidden`).
+| Rule | Status |
+|------|--------|
+| Amount is 0, negative, decimal, text, or above ₹1,00,000 | 400 |
+| Account id has the wrong format | 400 |
+| Account does not exist | 404 |
+| Account is frozen or closed | 409 |
+| Closing an account that still has money | 409 |
+| Taking out more than the balance | 422 |
+| Savings balance would go below ₹500 | 422 |
+| Transfer to the same account | 400 |
 
 ---
 
 ## Todos
 
-In-memory list; data is lost when the Worker restarts.
+In-memory list; data is lost when the Worker restarts. Todo `1` exists from the start.
 
 ### GET /todos
 
@@ -272,11 +189,26 @@ In-memory list; data is lost when the Worker restarts.
 { "id": 1, "title": "Practice POST requests", "completed": false }
 ```
 
+**Response (400)**
+
+```json
+{
+  "error": "Validation failed",
+  "details": [{ "field": "title", "message": "String must contain at least 1 character(s)" }]
+}
+```
+
 **Status codes:** 201, 400
 
 ### GET /todos/{id}
 
-**Status codes:** 200, 400, 404
+**Response (404)**
+
+```json
+{ "error": "Not Found", "message": "Todo not found" }
+```
+
+**Status codes:** 200, 400 (id is not a positive integer), 404
 
 ### PUT /todos/{id}
 
@@ -286,21 +218,43 @@ In-memory list; data is lost when the Worker restarts.
 
 ### DELETE /todos/{id}
 
-**Description:** Requires `admin-token`. Guests receive 403; missing auth receives 401.
+**Description:** Deletes a todo. Returns an empty body on success.
 
-**Status codes:** 204, 401, 403, 404
+**Status codes:** 204, 400, 404
+
+---
+
+## Errors
+
+- **Validation (400):** `{ "error": "Validation failed", "details": [{ "field", "message" }] }`
+- **Unknown path (404):** `{ "error": "Not Found", "message": "No route for /some/path" }`
+- **Server error (500):** `{ "error": "Internal Server Error", "message": "An unexpected error occurred" }`
 
 ---
 
 ## Practice exercises
 
-1. **Methods:** Send the wrong verb to `/get` and assert status 405 and the `Allow` header.
-2. **Status codes:** Call `/status/204` and verify an empty body; call `/status/301` and read the `Location` header.
-3. **Validation:** POST `/todos` with `{ "title": "" }` and inspect the 400 validation JSON shape.
-4. **Auth flow:** Log in as guest, call `GET /admin`, and confirm 403 (not 401).
-5. **CRUD:** Create two todos, update one with PUT, delete one with admin token, list remaining items.
-6. **Delay:** Time a request to `/delay/3` and compare with `/delay/0`.
-7. **OpenAPI:** Download `/openapi.json` and confirm every route you used appears with the correct status codes.
-8. **Swagger:** Authorize with `admin-token` in `/docs` and execute `DELETE /todos/{id}` from the UI.
-9. **CORS:** From a browser devtools fetch on another origin, confirm preflight OPTIONS succeeds with `Authorization` allowed.
-10. **Errors:** Hit an unknown path and read the JSON 404 from `app.notFound`.
+### Banking
+
+1. **Happy path:** Open a savings account with ₹1,000, deposit ₹500, and confirm the balance is `150000`.
+2. **Validation:** Deposit `0`, `-100`, `100.5` and `"500"`. Each should give 400 with a clear `details` message.
+3. **Insufficient funds:** Withdraw ₹6,000 from `ACC-1002` and assert 422.
+4. **Minimum balance:** Withdraw from `ACC-1001` so that less than ₹500 is left. Assert 422.
+5. **Transfer:** Move ₹1,000 from `ACC-1001` to `ACC-1002`. Check both balances and both statements.
+6. **Freeze:** Freeze `ACC-1002`, then try a deposit and a transfer into it. Both should be 409. Unfreeze and retry.
+7. **Close:** Try to close `ACC-1001` (409). Open a current account with no deposit and close it (204). Close it again (409).
+8. **Statement filters:** Call `/accounts/ACC-1001/transactions?type=deposit&limit=1` and check you get one deposit only.
+9. **Not found vs bad format:** Compare `GET /accounts/ACC-9999` (404) with `GET /accounts/hello` (400).
+
+### Todos
+
+1. **Validation:** POST `/todos` with `{ "title": "" }` and inspect the 400 validation JSON shape.
+2. **CRUD:** Create two todos, update one with PUT, delete one, list remaining items.
+3. **Empty body:** DELETE a todo and verify the 204 response has no body.
+
+### General
+
+1. **OpenAPI:** Download `/openapi.json` and confirm every route you used appears with the correct status codes.
+2. **Swagger:** Follow the step by step guide at the top of `/docs`.
+3. **CORS:** From a browser devtools fetch on another origin, confirm preflight OPTIONS succeeds.
+4. **Errors:** Hit an unknown path and read the JSON 404 from `app.notFound`.

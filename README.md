@@ -1,6 +1,6 @@
 # API Testing Practice Worker
 
-A small [Cloudflare Worker](https://developers.cloudflare.com/workers/) built with **Hono**, **Zod**, and **@hono/zod-openapi** so beginners can practice HTTP clients, status codes, auth headers, and CRUD flows. Every route is defined with `createRoute`, which generates an **OpenAPI 3.0** spec at `/openapi.json` and interactive **Swagger UI** at `/docs`.
+A small [Cloudflare Worker](https://developers.cloudflare.com/workers/) built with **Hono**, **Zod**, and **@hono/zod-openapi** so beginners can practice HTTP clients, status codes, validation errors, and business rules on a simple **banking API** and a **todo list**. Every route is defined with `createRoute`, which generates an **OpenAPI 3.0** spec at `/openapi.json` and interactive **Swagger UI** at `/docs`.
 
 **Who it is for:** Anyone learning API testing (curl, Postman, REST Client, automated tests) who wants predictable endpoints and documented responses without setting up a database.
 
@@ -27,14 +27,13 @@ npx wrangler deploy
 
 Wrangler prints the public `*.workers.dev` URL after deploy. Use that host instead of `localhost` in the examples below.
 
-## Swagger UI and Authorize
+## Swagger UI
 
-1. Open **http://localhost:8787/docs** (or visit `/` — it redirects to `/docs`).
-2. Browse routes by tag (Methods, Status Codes, Auth, Admin, Todos, Utility).
-3. Click **Authorize**, enter `admin-token` or `guest-token` (from `POST /login`), and confirm.
-4. Try **GET /admin** or **DELETE /todos/{id}** — the `Authorization: Bearer …` header is sent automatically.
-
-Tokens are fake practice values, not JWTs.
+1. Open **http://localhost:8787/docs** (or visit `/`, which redirects to `/docs`).
+2. Read the **Getting Started** guide at the top. It explains every step for absolute beginners.
+3. Open any route, pick a request from the **Examples** dropdown, and click **Execute**.
+   - ✅ examples should pass.
+   - ❌ examples should fail with the status code shown in their label.
 
 ## Route reference
 
@@ -43,24 +42,32 @@ Tokens are fake practice values, not JWTs.
 | GET | `/` | Redirect to Swagger UI | 302 |
 | GET | `/docs` | Swagger UI | 200 |
 | GET | `/openapi.json` | OpenAPI 3.0 spec | 200 |
-| GET | `/get` | Echo GET request | 200, 405 |
-| POST | `/post` | Echo POST request | 200, 400, 405 |
-| PUT | `/put` | Echo PUT request | 200, 405 |
-| PATCH | `/patch` | Echo PATCH request | 200, 405 |
-| DELETE | `/delete` | Echo DELETE request | 200, 405 |
-| GET | `/status/{code}` | Return a specific HTTP status | 200, 201, 204, 301, 400, 401, 403, 404, 500, 503 |
-| GET | `/delay/{seconds}` | Wait 0–5 seconds, then respond | 200, 400 |
-| GET | `/health` | Health check | 200 |
-| POST | `/login` | Demo login | 200, 400, 401, 403 |
-| GET | `/admin` | Admin-only (Bearer token) | 200, 401, 403 |
-| GET | `/forbidden` | Always forbidden | 403 |
+| POST | `/accounts` | Open an account | 201, 400 |
+| GET | `/accounts` | List accounts (`?status=`) | 200, 400 |
+| GET | `/accounts/{id}` | Get one account | 200, 400, 404 |
+| PATCH | `/accounts/{id}` | Rename, freeze or unfreeze | 200, 400, 404, 409 |
+| DELETE | `/accounts/{id}` | Close an account (balance must be 0) | 204, 400, 404, 409 |
+| POST | `/accounts/{id}/deposit` | Deposit money | 200, 400, 404, 409 |
+| POST | `/accounts/{id}/withdraw` | Withdraw money | 200, 400, 404, 409, 422 |
+| GET | `/accounts/{id}/transactions` | Statement (`?type=`, `?limit=`) | 200, 400, 404 |
+| POST | `/transfers` | Transfer between accounts | 201, 400, 404, 409, 422 |
 | GET | `/todos` | List todos | 200 |
 | POST | `/todos` | Create todo | 201, 400 |
 | GET | `/todos/{id}` | Get one todo | 200, 400, 404 |
 | PUT | `/todos/{id}` | Update todo | 200, 400, 404 |
-| DELETE | `/todos/{id}` | Delete todo (admin token) | 204, 401, 403, 404 |
+| DELETE | `/todos/{id}` | Delete todo | 204, 400, 404 |
 
-Todos live in memory and reset when the Worker restarts.
+All data lives in memory and resets when the Worker restarts. Sample data on start: accounts `ACC-1001` (savings, ₹25,000), `ACC-1002` (current, ₹5,000), and todo `1`.
+
+## Banking rules
+
+- Amounts are **whole numbers in paise** (`50000` = ₹500).
+- Each deposit, withdrawal or transfer must be more than 0 and at most ₹1,00,000 (`10000000`).
+- You cannot take out more than the balance (**422**).
+- Savings accounts must keep at least ₹500 (**422**).
+- Frozen or closed accounts cannot send or receive money (**409**).
+- An account can be closed only when its balance is ₹0 (**409**).
+- Transfers to the same account are rejected (**400**).
 
 ## curl examples
 
@@ -70,72 +77,23 @@ Set the base URL once:
 BASE=http://localhost:8787
 ```
 
-### Methods
+### Banking
 
 ```bash
-curl -s "$BASE/get?foo=bar"
-curl -s -X POST "$BASE/post" -H "Content-Type: application/json" -d '{"sample":"hello"}'
-curl -s -X PUT "$BASE/put" -H "Content-Type: application/json" -d '{"sample":"hello"}'
-curl -s -X PATCH "$BASE/patch" -H "Content-Type: application/json" -d '{"sample":"hello"}'
-curl -s -X DELETE "$BASE/delete"
-curl -s -X POST "$BASE/get"   # 405 with Allow: GET
-```
-
-### Status codes
-
-```bash
-curl -s "$BASE/status/200"
-curl -s -i "$BASE/status/301"
-curl -s "$BASE/status/403"
-curl -s -i "$BASE/status/204"
-curl -s "$BASE/status/999"    # 400 validation error
-```
-
-### Utility
-
-```bash
-curl -s "$BASE/health"
-curl -s "$BASE/delay/2"
-curl -s "$BASE/delay/10"      # 400 — max 5 seconds
-```
-
-### Login (all cases)
-
-```bash
-# 200 admin
-curl -s -X POST "$BASE/login" -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"1234"}'
-
-# 200 guest
-curl -s -X POST "$BASE/login" -H "Content-Type: application/json" \
-  -d '{"username":"guest","password":"guest"}'
-
-# 400 missing credentials
-curl -s -X POST "$BASE/login" -H "Content-Type: application/json" \
-  -d '{"username":"","password":"1234"}'
-
-# 401 invalid credentials
-curl -s -X POST "$BASE/login" -H "Content-Type: application/json" \
-  -d '{"username":"nobody","password":"wrong"}'
-
-# 403 blocked account
-curl -s -X POST "$BASE/login" -H "Content-Type: application/json" \
-  -d '{"username":"blocked","password":"1234"}'
-```
-
-### Admin — 401 vs 403
-
-```bash
-# 401 — no Authorization header
-curl -s -i "$BASE/admin"
-
-# 403 — guest token (authenticated but not allowed)
-curl -s -i -H "Authorization: Bearer guest-token" "$BASE/admin"
-
-# 200 — admin token
-curl -s -H "Authorization: Bearer admin-token" "$BASE/admin"
-
-curl -s "$BASE/forbidden"
+curl -s "$BASE/accounts"
+curl -s -X POST "$BASE/accounts" -H "Content-Type: application/json" \
+  -d '{"holderName":"Priya Sharma","type":"savings","initialDeposit":100000}'
+curl -s "$BASE/accounts/ACC-1001"
+curl -s -X POST "$BASE/accounts/ACC-1001/deposit" -H "Content-Type: application/json" \
+  -d '{"amount":50000}'
+curl -s -X POST "$BASE/accounts/ACC-1002/withdraw" -H "Content-Type: application/json" \
+  -d '{"amount":600000}'     # 422 insufficient funds
+curl -s -X POST "$BASE/transfers" -H "Content-Type: application/json" \
+  -d '{"fromAccountId":"ACC-1001","toAccountId":"ACC-1002","amount":100000}'
+curl -s "$BASE/accounts/ACC-1001/transactions?limit=5"
+curl -s -X PATCH "$BASE/accounts/ACC-1002" -H "Content-Type: application/json" \
+  -d '{"status":"frozen"}'
+curl -s -i -X DELETE "$BASE/accounts/ACC-1001"   # 409 balance not zero
 ```
 
 ### Todos
@@ -147,8 +105,9 @@ curl -s -X POST "$BASE/todos" -H "Content-Type: application/json" \
 curl -s "$BASE/todos/1"
 curl -s -X PUT "$BASE/todos/1" -H "Content-Type: application/json" \
   -d '{"title":"Learn curl","completed":true}'
-curl -s -i -X DELETE "$BASE/todos/1" -H "Authorization: Bearer admin-token"
-curl -s -i -X DELETE "$BASE/todos/1" -H "Authorization: Bearer guest-token"
+curl -s -i -X DELETE "$BASE/todos/1"
+curl -s "$BASE/todos/abc"     # 400 validation error
+curl -s "$BASE/todos/999"     # 404 not found
 ```
 
 ### OpenAPI and docs
@@ -170,15 +129,19 @@ Validation runs through the same Zod schemas; failures are formatted by `default
 
 ## Project layout
 
-- `src/index.ts` — app setup, CORS, logging, OpenAPI doc, Swagger UI
-- `src/schemas.ts` — shared Zod/OpenAPI schemas
-- `src/routes/*.ts` — route groups by tag
-- `src/middleware/auth.ts` — Bearer token and `requireRole` middleware
+- `src/index.ts`: app setup, CORS, logging, OpenAPI doc, Swagger UI
+- `src/schemas.ts`: shared Zod/OpenAPI schemas
+- `src/guide.ts`: beginner guide shown at the top of Swagger UI
+- `src/store.ts`: in-memory banking data, sample accounts, and money rules
+- `src/routes/accounts.ts`: account, deposit, withdraw and statement routes
+- `src/routes/transfers.ts`: transfer route
+- `src/routes/responses.ts`: shared OpenAPI error response blocks
+- `src/routes/todos.ts`: todo CRUD routes
 
 ## Assumptions (simple defaults)
 
-- Local dev uses Wrangler’s default port **8787** if you do not pass `--port`.
-- Login accepts JSON bodies only; empty strings are treated as missing credentials (400).
-- `GET /status/{code}` returns JSON for every code except **204** (no body).
+- Local dev uses Wrangler's default port **8787** if you do not pass `--port`.
+- Request bodies are JSON only.
+- Account ids look like `ACC-1001`; any other format returns 400.
 
 See [docs/API.md](docs/API.md) for per-route examples and practice exercises.

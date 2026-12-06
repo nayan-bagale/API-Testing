@@ -2,15 +2,12 @@ import { OpenAPIHono } from '@hono/zod-openapi'
 import { swaggerUI } from '@hono/swagger-ui'
 import { cors } from 'hono/cors'
 import { logger } from 'hono/logger'
-import type { AppEnv } from './app-env'
-import { registerAdminRoutes } from './routes/admin'
-import { registerAuthRoutes } from './routes/auth'
-import { registerMethodRoutes } from './routes/methods'
-import { registerStatusRoutes } from './routes/status'
+import { GETTING_STARTED } from './guide'
+import { registerAccountRoutes } from './routes/accounts'
+import { registerTransferRoutes } from './routes/transfers'
 import { registerTodoRoutes } from './routes/todos'
-import { registerUtilityRoutes } from './routes/utility'
 
-const app = new OpenAPIHono<AppEnv>({
+const app = new OpenAPIHono({
   defaultHook: (result, c) => {
     if (!result.success) {
       const details = result.error.issues.map((issue) => ({
@@ -28,35 +25,39 @@ app.use(
   cors({
     origin: '*',
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Authorization', 'Content-Type'],
+    allowHeaders: ['Content-Type'],
   })
 )
 
-app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
-  type: 'http',
-  scheme: 'bearer',
-  description: 'Use admin-token or guest-token from POST /login',
-})
-
-registerMethodRoutes(app)
-registerStatusRoutes(app)
-registerUtilityRoutes(app)
-registerAuthRoutes(app)
-registerAdminRoutes(app)
+registerAccountRoutes(app)
+registerTransferRoutes(app)
 registerTodoRoutes(app)
 
 app.doc('/openapi.json', {
   openapi: '3.0.0',
   info: {
-    title: 'API Testing Practice Worker',
+    title: 'API Testing Practice: Banking + Todos',
     version: '1.0.0',
-    description:
-      'Practice HTTP methods, status codes, auth, and CRUD with an auto-generated OpenAPI 3.0 spec.',
+    description: GETTING_STARTED,
   },
   servers: [{ url: '/' }],
+  tags: [
+    { name: 'Accounts', description: 'Open accounts, check balances, deposit, withdraw, freeze and close.' },
+    { name: 'Transfers', description: 'Move money from one account to another.' },
+    { name: 'Todos', description: 'A simple to-do list for practicing basic CRUD.' },
+  ],
 })
 
-app.get('/docs', swaggerUI({ url: '/openapi.json' }))
+app.get(
+  '/docs',
+  swaggerUI({
+    url: '/openapi.json',
+    tryItOutEnabled: true,
+    displayRequestDuration: true,
+    docExpansion: 'list',
+    defaultModelsExpandDepth: -1,
+  })
+)
 
 app.get('/', (c) => c.redirect('/docs', 302))
 
