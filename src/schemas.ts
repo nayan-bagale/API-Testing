@@ -1,12 +1,5 @@
 import { z } from '@hono/zod-openapi'
-
-/** Shared error shape for auth and business errors */
-export const ErrorResponseSchema = z
-  .object({
-    error: z.string().openapi({ example: 'Invalid credentials' }),
-    message: z.string().optional().openapi({ example: 'Additional detail when provided' }),
-  })
-  .openapi('ErrorResponse')
+import { MAX_AMOUNT } from './store'
 
 /** Validation errors from OpenAPIHono defaultHook */
 export const ValidationErrorResponseSchema = z
@@ -20,102 +13,6 @@ export const ValidationErrorResponseSchema = z
     ),
   })
   .openapi('ValidationErrorResponse')
-
-export const MethodEchoSchema = z
-  .object({
-    method: z.string().openapi({ example: 'GET' }),
-    url: z.string().openapi({ example: 'http://localhost:8787/get?foo=bar' }),
-    query: z.record(z.string()).openapi({ example: { foo: 'bar' } }),
-    headers: z.record(z.string()).openapi({ example: { 'user-agent': 'curl/8.0' } }),
-    body: z.unknown().nullable().openapi({ example: null }),
-  })
-  .openapi('MethodEcho')
-
-export const MethodNotAllowedSchema = z
-  .object({
-    error: z.literal('Method Not Allowed'),
-    message: z.string().openapi({ example: 'POST is not allowed on /get' }),
-  })
-  .openapi('MethodNotAllowed')
-
-export const StatusCodeParamSchema = z
-  .enum(['200', '201', '204', '301', '400', '401', '403', '404', '500', '503'])
-  .openapi({
-    param: { name: 'code', in: 'path' },
-    example: '200',
-    description: 'HTTP status code to return from this practice endpoint',
-  })
-
-export const StatusMessageSchema = z
-  .object({
-    status: z.number().int(),
-    message: z.string(),
-  })
-  .openapi('StatusMessage')
-
-export const ForbiddenStatusSchema = z
-  .object({
-    error: z.literal('Forbidden'),
-    message: z.string().openapi({
-      example: 'You do not have permission to access this resource',
-    }),
-  })
-  .openapi('ForbiddenStatus')
-
-export const DelayParamSchema = z.coerce
-  .number()
-  .int()
-  .min(0)
-  .max(5)
-  .openapi({
-    param: { name: 'seconds', in: 'path' },
-    example: 2,
-    description: 'Seconds to wait before responding (0–5)',
-  })
-
-export const DelayResponseSchema = z
-  .object({
-    delayed: z.number().int().openapi({ example: 2 }),
-    message: z.string().openapi({ example: 'Response after delay' }),
-  })
-  .openapi('DelayResponse')
-
-export const HealthResponseSchema = z
-  .object({
-    status: z.literal('ok'),
-  })
-  .openapi('HealthResponse')
-
-const optionalStringToEmpty = z.preprocess(
-  (value) => (value === undefined || value === null ? '' : value),
-  z.string()
-)
-
-export const LoginRequestSchema = z
-  .object({
-    username: optionalStringToEmpty.openapi({ example: 'admin', description: 'Practice username' }),
-    password: optionalStringToEmpty.openapi({ example: '1234', description: 'Practice password' }),
-  })
-  .openapi('LoginRequest')
-
-export const LoginResponseSchema = z
-  .object({
-    token: z.string().openapi({ example: 'admin-token' }),
-    role: z.enum(['admin', 'guest']).openapi({ example: 'admin' }),
-  })
-  .openapi('LoginResponse')
-
-export const LoginRequiredErrorSchema = z
-  .object({
-    error: z.literal('Username and password are required'),
-  })
-  .openapi('LoginRequiredError')
-
-export const AdminWelcomeSchema = z
-  .object({
-    message: z.string().openapi({ example: 'Welcome, admin' }),
-  })
-  .openapi('AdminWelcome')
 
 export const TodoSchema = z
   .object({
@@ -150,16 +47,179 @@ export const NotFoundSchema = z
   })
   .openapi('NotFound')
 
-export const UnauthorizedSchema = z
-  .object({
-    error: z.string().openapi({ example: 'Unauthorized' }),
-    message: z.string().optional().openapi({ example: 'Missing or invalid authorization' }),
-  })
-  .openapi('Unauthorized')
+/* ----------------------------- Banking ----------------------------- */
 
-/** Aliases used in route handlers and documentation */
-export const ErrorResponse = ErrorResponseSchema
-export const LoginRequest = LoginRequestSchema
-export const LoginResponse = LoginResponseSchema
-export const Todo = TodoSchema
-export const CreateTodo = CreateTodoSchema
+/** Business rule errors (404, 409, 422) */
+export const ErrorSchema = z
+  .object({
+    error: z.string().openapi({ example: 'Insufficient funds' }),
+    message: z.string().openapi({ example: 'Balance is ₹500.00, cannot take out ₹1,000.00.' }),
+  })
+  .openapi('Error')
+
+export const AccountIdParamSchema = z
+  .string()
+  .regex(/^ACC-\d+$/, 'Account id must look like ACC-1001')
+  .openapi({
+    param: { name: 'id', in: 'path' },
+    example: 'ACC-1001',
+    description: 'Account id, for example ACC-1001',
+  })
+
+export const AmountSchema = z
+  .number({
+    required_error: 'Amount is required',
+    invalid_type_error: 'Amount must be a number',
+  })
+  .int('Amount must be a whole number of paise (no decimals)')
+  .positive('Amount must be greater than 0')
+  .max(MAX_AMOUNT, `Amount cannot be more than ${MAX_AMOUNT} paise (₹1,00,000)`)
+  .openapi({ example: 50000, description: 'Amount in paise. 50000 paise = ₹500' })
+
+export const AccountSchema = z
+  .object({
+    id: z.string().openapi({ example: 'ACC-1001' }),
+    holderName: z.string().openapi({ example: 'Asha Verma' }),
+    type: z.enum(['savings', 'current']).openapi({ example: 'savings' }),
+    balance: z.number().int().openapi({ example: 2500000, description: 'Balance in paise' }),
+    balanceFormatted: z.string().openapi({ example: '₹25,000.00' }),
+    status: z.enum(['active', 'frozen', 'closed']).openapi({ example: 'active' }),
+    createdAt: z.string().openapi({ example: '2026-12-07T10:00:00.000Z' }),
+  })
+  .openapi('Account')
+
+export const AccountListSchema = z.array(AccountSchema).openapi('AccountList')
+
+export const CreateAccountSchema = z
+  .object({
+    holderName: z
+      .string({ required_error: 'holderName is required' })
+      .trim()
+      .min(2, 'holderName must have at least 2 characters')
+      .max(50, 'holderName can have at most 50 characters')
+      .openapi({ example: 'Priya Sharma' }),
+    type: z
+      .enum(['savings', 'current'], {
+        errorMap: () => ({ message: "type must be 'savings' or 'current'" }),
+      })
+      .openapi({ example: 'savings' }),
+    initialDeposit: z
+      .number({ invalid_type_error: 'initialDeposit must be a number' })
+      .int('initialDeposit must be a whole number of paise')
+      .min(0, 'initialDeposit cannot be negative')
+      .max(MAX_AMOUNT, `initialDeposit cannot be more than ${MAX_AMOUNT} paise (₹1,00,000)`)
+      .optional()
+      .openapi({ example: 100000, description: 'Optional, in paise. Defaults to 0' }),
+  })
+  .openapi('CreateAccount')
+
+export const UpdateAccountSchema = z
+  .object({
+    holderName: z
+      .string()
+      .trim()
+      .min(2, 'holderName must have at least 2 characters')
+      .max(50, 'holderName can have at most 50 characters')
+      .optional()
+      .openapi({ example: 'Asha V. Verma' }),
+    status: z
+      .enum(['active', 'frozen'], {
+        errorMap: () => ({ message: "status must be 'active' or 'frozen'" }),
+      })
+      .optional()
+      .openapi({ example: 'frozen' }),
+  })
+  .refine((body) => body.holderName !== undefined || body.status !== undefined, {
+    message: 'Send at least one field: holderName or status',
+  })
+  .openapi('UpdateAccount')
+
+export const AccountListQuerySchema = z.object({
+  status: z
+    .enum(['active', 'frozen', 'closed'], {
+      errorMap: () => ({ message: "status must be 'active', 'frozen' or 'closed'" }),
+    })
+    .optional()
+    .openapi({ param: { name: 'status', in: 'query' }, example: 'active' }),
+})
+
+export const MoneyRequestSchema = z.object({ amount: AmountSchema }).openapi('MoneyRequest')
+
+export const TransactionSchema = z
+  .object({
+    id: z.string().openapi({ example: 'TXN-3' }),
+    accountId: z.string().openapi({ example: 'ACC-1001' }),
+    type: z
+      .enum(['deposit', 'withdraw', 'transfer_in', 'transfer_out'])
+      .openapi({ example: 'deposit' }),
+    amount: z.number().int().openapi({ example: 50000 }),
+    balanceAfter: z.number().int().openapi({ example: 2550000 }),
+    relatedAccountId: z.string().nullable().openapi({ example: null }),
+    transferId: z.string().nullable().openapi({ example: null }),
+    createdAt: z.string().openapi({ example: '2026-12-07T10:05:00.000Z' }),
+  })
+  .openapi('Transaction')
+
+export const MoneyResponseSchema = z
+  .object({
+    account: AccountSchema,
+    transaction: TransactionSchema,
+  })
+  .openapi('MoneyResponse')
+
+export const TransactionListQuerySchema = z.object({
+  type: z
+    .enum(['deposit', 'withdraw', 'transfer_in', 'transfer_out'], {
+      errorMap: () => ({
+        message: "type must be 'deposit', 'withdraw', 'transfer_in' or 'transfer_out'",
+      }),
+    })
+    .optional()
+    .openapi({ param: { name: 'type', in: 'query' }, example: 'deposit' }),
+  limit: z.coerce
+    .number()
+    .int('limit must be a whole number')
+    .min(1, 'limit must be at least 1')
+    .max(100, 'limit can be at most 100')
+    .default(20)
+    .openapi({ param: { name: 'limit', in: 'query' }, example: 20 }),
+})
+
+export const TransactionListSchema = z
+  .object({
+    accountId: z.string().openapi({ example: 'ACC-1001' }),
+    count: z.number().int().openapi({ example: 1 }),
+    transactions: z.array(TransactionSchema),
+  })
+  .openapi('TransactionList')
+
+export const TransferRequestSchema = z
+  .object({
+    fromAccountId: z
+      .string({ required_error: 'fromAccountId is required' })
+      .regex(/^ACC-\d+$/, 'fromAccountId must look like ACC-1001')
+      .openapi({ example: 'ACC-1001' }),
+    toAccountId: z
+      .string({ required_error: 'toAccountId is required' })
+      .regex(/^ACC-\d+$/, 'toAccountId must look like ACC-1002')
+      .openapi({ example: 'ACC-1002' }),
+    amount: AmountSchema,
+  })
+  .refine((body) => body.fromAccountId !== body.toAccountId, {
+    message: 'fromAccountId and toAccountId must be different',
+    path: ['toAccountId'],
+  })
+  .openapi('TransferRequest')
+
+export const TransferResponseSchema = z
+  .object({
+    transferId: z.string().openapi({ example: 'TRF-1' }),
+    fromAccountId: z.string().openapi({ example: 'ACC-1001' }),
+    toAccountId: z.string().openapi({ example: 'ACC-1002' }),
+    amount: z.number().int().openapi({ example: 100000 }),
+    amountFormatted: z.string().openapi({ example: '₹1,000.00' }),
+    fromBalanceAfter: z.number().int().openapi({ example: 2400000 }),
+    toBalanceAfter: z.number().int().openapi({ example: 600000 }),
+    createdAt: z.string().openapi({ example: '2026-12-07T10:10:00.000Z' }),
+  })
+  .openapi('TransferResponse')
